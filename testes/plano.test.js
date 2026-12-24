@@ -47,6 +47,6 @@ test('o exemplo gera plano para todas as datas oferecidas, em qualquer mês', ()
     const hoje = paraDia(2027, mes, 15);
     const texto = csvDeExemplo(hoje);
     const v = importar(texto, lerCabecalho(texto));
-    for (const { data, ano } of proximasDatas(hoje)) assert.equal(montarPlano(v, data, ano).categorias.length, 6);
+    for (const { data, ano } of proximasDatas(hoje)) assert.equal(montarPlano(v, data, ano).categorias.length, 7);
   }
 });

@@ -1,5 +1,7 @@
 import { csvDeExemplo, PRAZOS_DE_EXEMPLO } from './exemplo.js';
+import { guardar, ler } from './guardar.js';
 import { decodificar, importar, lerCabecalho } from './importar.js';
+import { picoDoPlano, picoValido } from './loja.js';
 import { ErroDeUso, montarPlano, NOMES, proximasDatas, RESSALVAS } from './plano.js';
 import { agenda, comSemana, montarTarefas, PRAZO_MAXIMO, textoParaEnviar } from './tarefas.js';
 
@@ -88,7 +90,7 @@ function conferir() {
 
 function planejar() {
   $('plano').hidden = false;
-  $('resultado').hidden = true;
+  $('resultado').hidden = $('usado').hidden = true;
   for (const id of ['cabecalho', 'linhas', 'ressalvas']) $(id).replaceChildren();
   $('base').textContent = '';
   const [data, ano] = $('data').value.split(' ');
@@ -120,26 +122,12 @@ function planejar() {
   $('resultado').hidden = false;
 }
 
-// Navegador pode bloquear o armazenamento; sem ele o lojista só digita os prazos de novo.
-const CHAVE_PRAZOS = 'plano-da-data:prazos';
 const prazoValido = (x) => Number.isInteger(x) && x >= 0 && x <= PRAZO_MAXIMO;
-function lerPrazos() {
-  try {
-    return Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(CHAVE_PRAZOS)) ?? {}).filter(([, x]) => prazoValido(x)));
-  } catch {
-    return {};
-  }
-}
-function guardarPrazos() {
-  try {
-    localStorage.setItem(CHAVE_PRAZOS, JSON.stringify(prazos));
-  } catch (erro) {
-    console.warn(erro);
-  }
-}
+const lerPrazos = () => Object.fromEntries(Object.entries(ler('prazos') ?? {}).filter(([, x]) => prazoValido(x)));
 
 function mostrarPrazos() {
   $('nota-prazos').textContent = inventada ? 'Os prazos abaixo também são inventados.' : 'Os prazos ficam guardados neste navegador.';
+  $('usar').hidden = inventada; // plano de loja inventada não pode entrar na operação de verdade
   $('campos-prazos').replaceChildren(...plano.categorias.map(({ nome }) => {
     const rotulo = elemento('label', nome);
     const campo = document.createElement('input');
@@ -148,7 +136,7 @@ function mostrarPrazos() {
       const dias = campo.value === '' ? NaN : Number(campo.value);
       if (prazoValido(dias)) prazos[nome] = dias;
       else delete prazos[nome];
-      if (!inventada) guardarPrazos();
+      if (!inventada) guardar('prazos', prazos);
       mostrarTarefas();
     });
     rotulo.append(campo);
@@ -204,6 +192,15 @@ $('agenda').addEventListener('click', (evento) => {
   const chave = $('data').value.replace(' ', '-');
   evento.currentTarget.download = `${chave}.ics`;
   evento.currentTarget.href = URL.createObjectURL(new Blob([agenda(chave, $('titulo-plano').textContent, tarefas, HOJE)], { type: 'text/calendar' }));
+});
+$('usar').addEventListener('click', () => {
+  const chave = $('data').value.replace(' ', '-');
+  const outros = (ler('picos') ?? []).filter((p) => picoValido(p) && p.chave !== chave);
+  const salvou = guardar('picos', [...outros, picoDoPlano(plano, chave, $('titulo-plano').textContent)]);
+  $('usado').textContent = salvou
+    ? `Pronto. De ${diaCompleto(plano.dias[0])} a ${diaCompleto(plano.dias[6])}, a lista de cada setor já sai com o movimento desta data.`
+    : 'O navegador não deixou guardar o plano. Verifique se a navegação é anônima.';
+  $('usado').hidden = false;
 });
 $('imprimir').addEventListener('click', () => print());
 for (const [papel, select] of Object.entries(SELETORES)) {

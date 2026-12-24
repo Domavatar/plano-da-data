@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Planejar uma data | Plano da Data</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="estilo.css">
+  <script type="module" src="src/pagina.js"></script>
+</head>
+<body>
+  <header>
+    <p><a href="index.html">Voltar para a operação do dia</a></p>
+    <h1>Planejar uma data</h1>
+    <p>O que pedir, quando pedir e em que dias reforçar a loja nas datas fortes.</p>
+  </header>
+  <main>
+    <section id="envio">
+      <h2>Vendas da loja</h2>
+      <p>Um arquivo CSV com data, setor e quantidade vendida, cobrindo pelo menos a mesma data do ano anterior e as 8 semanas antes dela. Dois anos é o ideal.</p>
+      <div class="acoes">
+        <label class="botao">Escolher arquivo<input id="arquivo" type="file" accept=".csv,.txt,.tsv"></label>
+        <button id="exemplo" type="button" class="secundario">Ver com uma loja inventada</button>
+      </div>
+      <p class="nota">O arquivo de vendas é lido aqui no navegador e não é enviado para lugar nenhum. <a id="baixar" href="#" download="exemplo.csv">Baixar um arquivo de exemplo</a></p>
+    </section>
+
+    <p id="mensagem" role="alert" hidden></p>
+
+    <section id="conferencia" hidden>
+      <h2>Confira a leitura</h2>
+      <p id="resumo"></p>
+      <ul id="avisos"></ul>
+      <div class="campos">
+        <label>Coluna da data<select id="col-data"></select></label>
+        <label>Coluna do setor<select id="col-categoria"></select></label>
+        <label>Coluna da quantidade<select id="col-quantidade"></select></label>
+      </div>
+    </section>
+
+    <section id="plano" hidden>
+      <h2 id="titulo-plano"></h2>
+      <div class="campos"><label>Data<select id="data"></select></label></div>
+      <div id="resultado">
+        <details id="prazos" open>
+          <summary>Quantos dias cada fornecedor leva para entregar?</summary>
+          <p class="nota">Conte do pedido até a chegada na loja. Sem isso não dá para calcular a data-limite. <span id="nota-prazos">Os prazos ficam guardados neste navegador.</span></p>
+          <div id="campos-prazos" class="campos"></div>
+        </details>
+
+        <div class="acoes">
+          <a id="whatsapp" class="botao" target="_blank" rel="noopener noreferrer">Enviar pelo WhatsApp</a>
+          <a id="agenda" class="botao secundario" href="#">Pôr na agenda</a>
+          <button id="usar" type="button" class="secundario">Usar na lista do dia</button>
+          <button id="imprimir" type="button" class="secundario">Imprimir</button>
+        </div>
+        <p id="usado" role="status" hidden></p>
+        <ul id="ressalvas"></ul>
+
+        <div id="grupos"></div>
+        <p class="nota">Desconte do pedido o que já tem em estoque. É uma estimativa: ajuste com o que você sabe de promoção, encomenda e falta de produto no ano anterior.</p>
+
+        <details>
+          <summary>Ver a conta, setor por setor</summary>
+          <p id="base"></p>
+          <div class="rolagem" tabindex="0" role="region" aria-label="Quantidades por setor e dia">
+            <table>
+              <thead id="cabecalho"></thead>
+              <tbody id="linhas"></tbody>
+            </table>
+          </div>
+          <p class="nota">Quantidades na mesma unidade da planilha. O dia mais forte de cada setor está em negrito.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

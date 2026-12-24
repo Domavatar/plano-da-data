@@ -38,6 +38,11 @@ ERP ou PDV, API de fornecedor, n8n, WhatsApp automático, login, cobrança, mach
 ### Demonstração (concluída)
 Página que lê o CSV e gera a lista de tarefas, com avisos onde o cálculo é fraco. A primeira versão mostrava só a tabela de quantidades; o usuário apontou que números sozinhos não melhoram a operação. Serve às conversas de janeiro. As fases seguintes só começam depois delas.
 
+### Operação do dia (concluída num aparelho só)
+Aprovada em 24/12/2026, depois que o usuário apontou que a lista de tarefas ainda cabia numa planilha. Lista por setor, avisos de acabou, acabando e parado, sugestão imediata, cobertura de falta, fechamento em reais e correção da lista seguinte. A simulação de um sábado de Páscoa serve às conversas com lojistas.
+
+Etapa 2, só se um lojista quiser usar: vários celulares ao mesmo tempo, WhatsApp e lançamento por foto ou áudio. Exige servidor, login e gasto mensal, e muda a decisão de arquitetura acima.
+
 ### Fase 1: cálculo completo
 Correção do pico forte com dados novos, teste em padaria, açougue e hortifrúti, faixa de incerteza por setor, e caixas por hora.
 
@@ -61,6 +66,7 @@ Conversar com 5 donos ou gerentes na primeira quinzena, com o Natal fresco:
 3. Consegue exportar as vendas de dezembro de 2025 por setor? Pode ceder as de padaria e açougue para teste?
 4. Quantas encomendas recusou, atrasou ou errou?
 5. Já pagou por algo para resolver isso?
+6. Depois da simulação: a equipe tocaria em "acabou" num sábado cheio? Quem faria isso?
 
 Sinal de parada: menos de 3 em 5 conseguem exportar, ou a maioria só aponta falta de gente.
 

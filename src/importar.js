@@ -44,7 +44,7 @@ const NOMES_DE_COLUNA = {
   categoria: ['categoria', 'setor', 'secao', 'departamento', 'depto', 'grupo'],
   quantidade: ['quantidade', 'qtde', 'qtd', 'quant', 'qt'],
 };
-const simplificar = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const simplificar = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 function acharColunas(campos) {
   const palavras = campos.map((campo) => simplificar(campo).split(/[^a-z]+/));

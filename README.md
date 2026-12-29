@@ -20,7 +20,8 @@ O gerente abre a aba Celulares e mostra um QR code para cada setor. O celular do
 - O servidor (`servidor/`) é um Cloudflare Worker com um Durable Object por loja. Ele aplica os mesmos comandos da página (`src/comandos.js`) e tem a palavra final.
 - Quem tem o QR code entra. O do setor só marca o próprio setor e não recebe preço, custo nem a equipe dos outros. O gerente pode cancelar um código, o que desliga quem o usava.
 - Ao ligar os celulares, cadastro, listas e nomes da equipe vão para o servidor. Ficam lá até o gerente apagar ou até 60 dias sem uso (2 dias, se nenhum segundo celular entrar).
-- O aviso só aparece com a página aberta: não há notificação com a tela bloqueada.
+- O gerente pode receber uma notificação com a tela bloqueada quando um setor precisa de decisão (aba Celulares, "Receber avisos neste celular"). No iPhone é preciso antes adicionar a página à Tela de Início e colar nela o link do convite.
+- A notificação passa pelo serviço do navegador (Google, Apple, Mozilla ou Microsoft) sem produto nem nome de pessoa. O servidor guarda o endereço de entrega do celular até o gerente desligar os avisos ou apagar a loja.
 
 O servidor ainda não está publicado. No endereço acima, a loja funciona num aparelho só.
 
@@ -47,7 +48,7 @@ npm run celulares    # o mesmo, aberto para os celulares do Wi-Fi
 npm test
 ```
 
-Com `npm run celulares`, abra no computador o endereço de rede que aparece no terminal, e não `127.0.0.1`, para o QR code servir aos celulares.
+Com `npm run celulares`, abra no computador o endereço de rede que aparece no terminal, e não `127.0.0.1`, para o QR code servir aos celulares. As notificações não funcionam por esse endereço, porque o navegador só as aceita em HTTPS ou no próprio computador.
 
 ## Dados da avaliação
 

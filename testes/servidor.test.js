@@ -7,8 +7,9 @@ import { lojaDeExemplo } from '../src/loja.js';
 
 const FUSO = 'America/Sao_Paulo';
 let worker, base;
+const entregas = [];
 before(async () => {
-  worker = await unstable_startWorker({ config: 'wrangler.jsonc', dev: { server: { port: 0 }, inspector: false, persist: false, logLevel: 'error' } });
+  worker = await unstable_startWorker({ config: 'wrangler.jsonc', dev: { server: { port: 0 }, inspector: false, persist: false, logLevel: 'error', outboundService: (pedido) => { entregas.push(pedido.url); return new Response(null, { status: pedido.url.includes('morto') ? 410 : 201 }); } } });
   base = (await worker.url).origin;
 }, { timeout: 60000 });
 after(() => worker?.dispose());
@@ -53,7 +54,7 @@ test('padeiro avisa, gerente decide e a leva nova aparece para o padeiro', async
   const padeiros = [1, 2, 3].map(() => conectar(loja, { tipo: 'entrar', chave: chavePadaria }));
   const [inicio] = await Promise.all(padeiros.map((p) => p.ate((m) => m.setor === 'Padaria')));
   assert.ok(!JSON.stringify(inicio).includes('custo'));
-  await gerente.ate((m) => m.ligados.filter((s) => s === 'Padaria').length === 3);
+  await gerente.ate((m) => m.ligados?.filter((s) => s === 'Padaria').length === 3);
 
   const aviso = comando({ tipo: 'avisar', alvo: 'pao', aviso: 'parado' });
   padeiros[0].mandar(aviso.mensagem);
@@ -106,12 +107,15 @@ test('celular do setor não ganha poder de gerente', async () => {
   }
   padeiro.mandar({ tipo: 'acesso', setor: null, trocar: true });
   padeiro.mandar({ tipo: 'apagar' });
+  padeiro.mandar({ tipo: 'receberAvisos', endereco: 'https://outro.example/', ligar: true });
   padeiro.mandar({ tipo: 'estado' });
   const n = padeiro.mensagens.length;
   await padeiro.ate((m) => padeiro.mensagens.indexOf(m) >= n);
-  assert.ok(!padeiro.mensagens.some((m) => m.tipo === 'chave' || m.acessos));
-  gerente.mandar({ tipo: 'estado' });
+  assert.ok(!padeiro.mensagens.some((m) => m.tipo === 'chave' || m.tipo === 'avisosRecusados' || m.acessos || m.chaveDosAvisos));
   assert.equal(gerente.mensagens.at(-1).estado.loja.nome, 'Mercado Exemplo');
+  // O gerente pode, mas só para um serviço de notificação conhecido.
+  gerente.mandar({ tipo: 'receberAvisos', endereco: 'https://outro.example/', ligar: true });
+  await gerente.ate((m) => m.tipo === 'avisosRecusados');
 });
 
 test('cancelar o QR code derruba quem usava o antigo', async () => {
@@ -172,6 +176,49 @@ test('celular desligado que ignora o fechamento não é mais ouvido', async () =
   t.fim();
 });
 
+test('aviso do setor chama o gerente uma vez, e só nos celulares que pediram', async () => {
+  const { loja, gerente, chavePadaria } = await novaLoja();
+  const [vivo, morto, desistiu] = ['vivo', 'morto', 'desistiu'].map((x) => `https://fcm.googleapis.com/${x}-${loja}`);
+  for (const endereco of [vivo, morto, desistiu, vivo]) gerente.mandar({ tipo: 'receberAvisos', endereco, ligar: true });
+  gerente.mandar({ tipo: 'receberAvisos', endereco: desistiu, ligar: false });
+  const padeiro = conectar(loja, { tipo: 'entrar', chave: chavePadaria });
+  await padeiro.ate((m) => m.estado);
+  const tocar = async (c, quem = padeiro) => { const x = comando(c); quem.mandar(x.mensagem); await quem.ate((m) => m.recebido === x.id); await new Promise((ok) => setTimeout(ok, 300)); };
+  const chamados = () => entregas.filter((e) => e.includes(loja)).sort();
+  const chegarem = async (n) => {
+    for (let i = 0; i < 100 && chamados().length < n; i++) await new Promise((ok) => setTimeout(ok, 100));
+    return chamados();
+  };
+
+  await tocar({ tipo: 'avisar', alvo: 'pao', aviso: 'parado' });
+  assert.deepEqual(await chegarem(2), [morto, vivo]);
+  await tocar({ tipo: 'avisar', alvo: 'pao', aviso: 'parado' });
+  await tocar({ tipo: 'concluir', alvo: 'rotina-embalagens' });
+  await tocar({ tipo: 'faltar', alvo: 'rosa' }, gerente);
+  assert.equal(chamados().length, 2);
+  await tocar({ tipo: 'avisar', alvo: 'bolo', aviso: 'parado' });
+  assert.deepEqual(await chegarem(3), [morto, vivo, vivo]);
+
+  // Decidido o pão, uma falta nova logo em seguida ainda cai no intervalo do mesmo produto.
+  gerente.mandar({ tipo: 'estado' });
+  const { estado } = gerente.mensagens.findLast((m) => m.estado);
+  await tocar({ tipo: 'decidir', alvo: estado.dia.alertas.find((a) => a.estado === 'aberto' && a.produto === 'pao').id, aceito: false }, gerente);
+  await tocar({ tipo: 'avisar', alvo: 'pao', aviso: 'parado' });
+  assert.equal(chamados().length, 3);
+
+  // Trocar o código do gerente também cala o celular perdido.
+  gerente.mandar({ tipo: 'acesso', setor: null, trocar: true });
+  const { chave: nova } = await gerente.ate((m) => m.tipo === 'chave');
+  const novo = conectar(loja, { tipo: 'entrar', chave: nova });
+  await novo.ate((m) => m.estado);
+  novo.mandar({ tipo: 'acesso', setor: 'Padaria' });
+  const { acessos } = await novo.ate((m) => m.acessos?.length);
+  const outro = conectar(loja, { tipo: 'entrar', chave: acessos[0].chave });
+  await outro.ate((m) => m.estado);
+  await tocar({ tipo: 'avisar', alvo: 'queijo', aviso: 'parado' }, outro);
+  assert.equal(chamados().length, 3);
+});
+
 test('um mesmo endereço não cria lojas sem parar', async () => {
   const criar = () => conectar(novoCodigo(), { tipo: 'criar', chave: novoCodigo(), fuso: FUSO, estado: { loja: lojaDeExemplo(), picos: [] } }, base, '10.9.9.9');
   // O dobro do limite: a contagem recomeça se o minuto virar no meio do teste.
@@ -188,7 +235,7 @@ test('apagar a loja desliga todos e não deixa nada para trás', async () => {
 
 test('só a página vai para a internet', async () => {
   const situacao = async (p) => (await fetch(base + p)).status;
-  for (const p of ['/', '/datas.html', '/estilo.css', '/src/app.js']) assert.equal(await situacao(p), 200, p);
+  for (const p of ['/', '/datas.html', '/estilo.css', '/src/app.js', '/sw.js', '/manifest.webmanifest', '/icone.png']) assert.equal(await situacao(p), 200, p);
   for (const p of ['/STATE.md', '/package.json', '/wrangler.jsonc', '/servidor/index.js', '/.git/config', '/dados/', '/docs/fase-0.md', '/node_modules/wrangler/package.json', '/loja/curto', '/_headers']) assert.equal(await situacao(p), 404, p);
   assert.match((await fetch(base)).headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
 });

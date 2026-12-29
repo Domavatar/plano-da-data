@@ -16,15 +16,19 @@ export const novaLoja = (estado) => ({ loja: novoCodigo(), chave: novoCodigo(), 
 // O código vai depois do #, que o navegador não manda para nenhum servidor.
 export const convite = (loja, chave) => `${location.origin}/#loja=${loja}&chave=${chave}`;
 export function lerConvite() {
-  const p = new URLSearchParams(location.hash.slice(1));
-  if (!p.has('chave')) return null;
+  if (!location.hash.includes('chave=')) return null;
+  const { hash } = location;
   history.replaceState(null, '', location.pathname);
-  const [loja, chave] = [p.get('loja') ?? '', p.get('chave')];
+  return conviteDe(hash);
+}
+export function conviteDe(link) {
+  const p = new URLSearchParams(link.trim().slice(link.trim().indexOf('#') + 1));
+  const [loja, chave] = [p.get('loja') ?? '', p.get('chave') ?? ''];
   return CODIGO.test(loja) && CODIGO.test(chave) ? { loja, chave } : null;
 }
 
 // Mostra na hora o que foi tocado e manda para o servidor; sem internet, os toques ficam numa fila guardada.
-export function ligar(acesso, { aoMudar, aoSair, aoAvisar }) {
+export function ligar(acesso, { aoMudar, aoSair, aoAvisar, aoRecusarAvisos }) {
   let ws = null, tentativa = 0, relogio = 0, ultimoSinal = 0, encerrada = false, dentro = false, trocando = false;
   let visto = ler('ligada');
   let fila = ler('fila') ?? [];
@@ -38,7 +42,7 @@ export function ligar(acesso, { aoMudar, aoSair, aoAvisar }) {
     }
     return estado;
   }
-  const mudou = () => visto && aoMudar(montar(), { setor: visto.setor, acessos: visto.acessos ?? [], ligados: visto.ligados ?? [], dentro, pendentes: fila.length });
+  const mudou = () => visto && aoMudar(montar(), { setor: visto.setor, acessos: visto.acessos ?? [], ligados: visto.ligados ?? [], chaveDosAvisos: visto.chaveDosAvisos, dentro, pendentes: fila.length });
   const mandar = (m) => { if (dentro && ws.readyState === WebSocket.OPEN) { ws.send(JSON.stringify(m)); return true; } return false; };
   const mandarComando = (c) => mandar({ tipo: 'comando', comando: c, ha: Date.now() - c.em });
   const guardarFila = () => { if (!guardar('fila', fila)) aoAvisar('O navegador não deixou guardar. Não feche a página até a internet voltar.'); };
@@ -65,6 +69,7 @@ export function ligar(acesso, { aoMudar, aoSair, aoAvisar }) {
       ws.close();
       return;
     }
+    if (m.tipo === 'avisosRecusados') aoRecusarAvisos(m.motivo);
     if (m.tipo !== 'estado') return;
     const entrouAgora = !dentro;
     dentro = true;
@@ -77,7 +82,7 @@ export function ligar(acesso, { aoMudar, aoSair, aoAvisar }) {
       fila = fila.filter((c) => c.id !== m.recebido);
       guardarFila();
     }
-    visto = { estado: m.estado, setor: m.setor, acessos: m.acessos, ligados: m.ligados };
+    visto = { estado: m.estado, setor: m.setor, acessos: m.acessos, ligados: m.ligados, chaveDosAvisos: m.chaveDosAvisos };
     guardar('ligada', visto);
     if (entrouAgora) fila.forEach(mandarComando);
     if (m.erro) aoAvisar(m.erro);
@@ -150,6 +155,7 @@ export function ligar(acesso, { aoMudar, aoSair, aoAvisar }) {
       }
       mandar({ tipo: 'acesso', setor, trocar });
     },
+    receberAvisos: (endereco, sim) => mandar({ tipo: 'receberAvisos', endereco, ligar: sim }),
     apagarLoja: () => mandar({ tipo: 'apagar' }),
     sair,
     encerrar,

@@ -1,6 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { aplicar, comandoValido, momento, novoCodigo, virarDia, visaoDoSetor } from '../src/comandos.js';
 import { diaValido, lojaValida, picoValido, setoresDa } from '../src/loja.js';
+import { enderecoValido, entregar, novasChaves, VALIDADE_DO_AVISO } from './push.js';
 
 const CODIGO = /^[\w-]{22}$/;
 const MAXIMO_POR_MENSAGEM = 100_000;
@@ -13,6 +14,9 @@ const PRAZO_PARA_ENTRAR = 10_000;
 const DIA = 86_400_000;
 const DIAS_SEM_USO = 60;
 const DIAS_SEM_SEGUNDO_CELULAR = 2;
+const CELULARES_COM_AVISO = 10;
+const AVISOS_POR_DIA = 300;
+const ENTRE_CHAMADAS = 2 * 60_000;
 const COMANDOS_LEMBRADOS = 500;
 // Códigos de fechamento que a página entende (src/ligacao.js).
 const SEM_ACESSO = 4001, LOJA_APAGADA = 4004, EXCESSO = 4008;
@@ -35,6 +39,24 @@ function estadoInicial({ loja, dia, anterior, picos }, fuso) {
   if (typeof fuso !== 'string' || !lojaValida(loja) || !Array.isArray(picos) || !picos.every(picoValido)) return null;
   if ([dia, anterior].some((d) => d && !diaValido(d))) return null;
   return { loja, dia: dia ?? null, anterior: anterior ?? null, picos };
+}
+
+// Tocar de novo no mesmo produto troca a sugestão. Com decisão pendente, só chama outra vez quando o aviso
+// anterior já venceu, porque ele pode não ter chegado.
+function marcarChamada(antes, depois) {
+  const { push } = depois;
+  const pendentes = (g) => g.dia?.alertas.filter((a) => a.estado === 'aberto' && a.produto) ?? [];
+  const jaEstavam = pendentes(antes);
+  const agora = Date.now();
+  const nova = pendentes(depois).find((a) => {
+    if (jaEstavam.some((x) => x.id === a.id)) return false;
+    const ultima = Object.hasOwn(push.chamadas, a.produto) ? push.chamadas[a.produto] : 0;
+    return agora - ultima >= (jaEstavam.some((x) => x.produto === a.produto) ? VALIDADE_DO_AVISO * 1000 : ENTRE_CHAMADAS);
+  });
+  if (!nova || !push.enderecos.length || push.enviados >= AVISOS_POR_DIA) return false;
+  push.enviados++;
+  push.chamadas[nova.produto] = agora;
+  return true;
 }
 
 // Uma loja. O estado inteiro é um valor só, relido quando o objeto acorda.
@@ -72,6 +94,7 @@ export class Loja extends DurableObject {
     }
     if (acesso.setor !== null) return undefined;
     if (m?.tipo === 'acesso') return this.acesso(ws, m);
+    if (m?.tipo === 'receberAvisos') return this.receberAvisos(ws, m);
     if (m?.tipo === 'apagar') return this.apagar();
     return undefined;
   }
@@ -103,7 +126,7 @@ export class Loja extends DurableObject {
       let inicial = null;
       try { inicial = estadoInicial(m.estado, m.fuso); } catch { /* cadastro ilegível é recusado abaixo */ }
       if (!inicial) return this.expulsar(ws, LOJA_APAGADA, 'Cadastro recusado');
-      this.guardado = { ...inicial, fuso: m.fuso, acessos: { gerente: chave, proxima: null, setores: [] }, vistos: [], comandos: 0, emUso: false };
+      this.guardado = { ...inicial, fuso: m.fuso, acessos: { gerente: chave, proxima: null, setores: [] }, vistos: [], comandos: 0, emUso: false, push: { chaves: await novasChaves(), passes: {}, enderecos: [], enviados: 0, chamadas: {} } };
       mudou = true;
     }
     const { acessos } = this.guardado;
@@ -113,6 +136,7 @@ export class Loja extends DurableObject {
       // A chave antiga só deixa de valer quando a nova chega ao aparelho que a pediu. O celular de gerente
       // que se perdeu também conhecia as chaves dos setores, então elas caem junto.
       Object.assign(acessos, { gerente: chave, proxima: null, setores: [] });
+      this.guardado.push.enderecos = [];
       this.desligar();
       setor = null;
       mudou = true;
@@ -125,7 +149,10 @@ export class Loja extends DurableObject {
   }
   virar(guardado) {
     const virou = virarDia(guardado, this.agora().hoje);
-    if (virou) guardado.comandos = 0;
+    if (virou) {
+      guardado.comandos = 0;
+      Object.assign(guardado.push, { enviados: 0, chamadas: {} });
+    }
     return virou;
   }
 
@@ -133,7 +160,8 @@ export class Loja extends DurableObject {
     if (!comandoValido(c)) return this.expulsar(ws, EXCESSO, 'Pedido ilegível');
     if (this.guardado.vistos.includes(c.id)) return this.mostrar(ws, { recebido: c.id });
     // Um erro no meio não pode deixar a loja com metade da mudança.
-    const novo = structuredClone(this.guardado);
+    const antes = this.guardado;
+    const novo = structuredClone(antes);
     this.virar(novo);
     if (++novo.comandos > COMANDOS_POR_DIA) return this.mostrar(ws, { recebido: c.id, erro: 'A loja passou do limite de toques de hoje.' });
     const atraso = Number.isFinite(ha) ? Math.min(3 * DIA, Math.max(0, ha)) : 0;
@@ -145,6 +173,8 @@ export class Loja extends DurableObject {
       resposta = { erro: 'Não deu para fazer isso agora.' };
     }
     if (resposta.erro) return this.mostrar(ws, { recebido: c.id, erro: resposta.erro });
+    // Conta antes de guardar: o objeto pode dormir logo depois de responder.
+    const chamar = setor !== null && marcarChamada(antes, novo);
     novo.vistos = [...novo.vistos, c.id].slice(-COMANDOS_LEMBRADOS);
     try {
       if (JSON.stringify(novo).length > MAXIMO_GUARDADO) throw new Error('estado grande demais');
@@ -153,7 +183,30 @@ export class Loja extends DurableObject {
       console.error('guardar', c.tipo, erro.message);
       return this.mostrar(ws, { recebido: c.id, erro: 'O servidor não conseguiu guardar isso.' });
     }
+    if (chamar) this.ctx.waitUntil(this.chamarGerentes());
     return this.avisarTodos({ de: ws, recebido: c.id });
+  }
+
+  async receberAvisos(ws, { endereco, ligar }) {
+    const recusar = (motivo) => ws.send(JSON.stringify({ tipo: 'avisosRecusados', motivo }));
+    if (!enderecoValido(endereco)) return recusar('Este navegador não é aceito para receber avisos. Tente com o Chrome.');
+    const { push } = this.guardado;
+    if (push.enderecos.includes(endereco) === (ligar === true)) return undefined;
+    const outros = push.enderecos.filter((e) => e !== endereco);
+    if (ligar === true && outros.length >= CELULARES_COM_AVISO) return recusar(`A loja já tem ${CELULARES_COM_AVISO} celulares recebendo avisos.`);
+    push.enderecos = ligar === true ? [...outros, endereco] : outros;
+    return this.salvar();
+  }
+  async chamarGerentes() {
+    const { push } = this.guardado;
+    const { mortos, passes } = await entregar(push.enderecos, push);
+    // Durante a entrega a loja pode ter mudado ou sido apagada.
+    if (!this.guardado) return;
+    const atual = this.guardado.push;
+    if (!mortos.length && Object.keys(passes).every((o) => atual.passes[o]?.vence === passes[o].vence)) return;
+    atual.passes = passes;
+    atual.enderecos = atual.enderecos.filter((e) => !mortos.includes(e));
+    await this.salvar();
   }
 
   async acesso(ws, { setor, trocar }) {
@@ -210,6 +263,7 @@ export class Loja extends DurableObject {
     else {
       mensagem.estado = { loja, dia, anterior, picos };
       mensagem.acessos = acessos.setores;
+      mensagem.chaveDosAvisos = this.guardado.push.chaves.publica;
       mensagem.ligados = this.ligados().filter(([w]) => w !== menos).map(([, a]) => a.setor);
     }
     try { ws.send(JSON.stringify(mensagem)); } catch { /* conexão que caiu recebe tudo ao voltar */ }

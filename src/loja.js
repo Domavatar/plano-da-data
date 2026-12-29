@@ -68,13 +68,32 @@ export function erroDaPessoa(p) {
 }
 export const erroDaRotina = (r) => (!texto(r.titulo) ? 'Descreva a tarefa.' : !texto(r.setor) ? 'Informe o setor.' : !minutos(r.hora) ? 'Informe a hora.' : null);
 
-// O armazenamento do navegador pode ter versão antiga ou ter sido editado.
+export const identificador = (x) => typeof x === 'string' && /^[a-z0-9][\w-]{0,99}$/i.test(x);
+const todos = (lista, teste) => Array.isArray(lista) && lista.every((x) => Boolean(x) && typeof x === 'object' && teste(x));
+const formato = (x, campos) => Boolean(x) && typeof x === 'object' && Object.entries(campos).every(([k, tipo]) => typeof x[k] === tipo);
+const comFormato = (lista, campos) => todos(lista, (x) => formato(x, campos));
+
+// O armazenamento do navegador pode ter versão antiga ou ter sido editado, e a loja também chega pela rede.
 export function lojaValida(l) {
   return Boolean(l) && texto(l.nome) && minutos(l.abre) && minutos(l.fecha) && l.fecha > l.abre
     && Array.isArray(l.semana) && l.semana.length === 7 && l.semana.every((x) => faixa(x, 0, 10))
-    && Array.isArray(l.produtos) && l.produtos.every((p) => !erroDoProduto(p))
-    && Array.isArray(l.equipe) && l.equipe.every((p) => !erroDaPessoa(p))
-    && Array.isArray(l.rotinas) && l.rotinas.every((r) => !erroDaRotina(r)) && Array.isArray(l.historico);
+    && todos(l.produtos, (p) => identificador(p.id) && !erroDoProduto(p))
+    && todos(l.equipe, (p) => identificador(p.id) && !erroDaPessoa(p))
+    && todos(l.rotinas, (r) => identificador(r.id) && !erroDaRotina(r))
+    && todos(l.historico, (d) => formato(d, { data: 'number', perda: 'number', perdido: 'number' }) && Array.isArray(d.acabou));
+}
+export function diaValido(d) {
+  return formato(d, { data: 'number', previsao: 'object', ajustes: 'object' }) && Number.isInteger(d.data)
+    && Boolean(d.previsao) && Object.values(d.previsao).every((x) => typeof x === 'number') && Boolean(d.ajustes)
+    && todos(d.tarefas, (t) => identificador(t.id) && formato(t, { setor: 'string', hora: 'number' }) && (t.feita === null || typeof t.feita === 'number')
+      && (t.produto ? formato(t, { produto: 'string', qtd: 'number' }) : formato(t, { titulo: 'string' })))
+    && comFormato(d.avisos, { produto: 'string', tipo: 'string', hora: 'number', ordem: 'number' })
+    && comFormato(d.alertas, { id: 'string', setor: 'string', titulo: 'string', texto: 'string', estado: 'string', hora: 'number', acao: 'object' })
+    && comFormato(d.registro, { texto: 'string', hora: 'number' })
+    && comFormato(d.trocas, { pessoa: 'string', de: 'string', para: 'string', das: 'number', ate: 'number' })
+    && Array.isArray(d.ausentes) && d.ausentes.every(identificador)
+    && (d.pico === null || formato(d.pico, { chave: 'string', nome: 'string', fatores: 'object' }))
+    && (d.fechamento === null || (formato(d.fechamento, { perda: 'number', perdido: 'number' }) && comFormato(d.fechamento.porProduto, { produto: 'string', mudanca: 'number' })));
 }
 export const setoresDa = (loja) => [...new Set([...loja.produtos, ...loja.equipe, ...loja.rotinas].map((x) => x.setor))];
 

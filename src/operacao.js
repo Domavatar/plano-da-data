@@ -324,7 +324,7 @@ export function fecharDia(loja, dia, sobras) {
   loja.historico = [...loja.historico.filter((h) => h.data !== dia.data), {
     data: dia.data, perda: dia.fechamento.perda, perdido: dia.fechamento.perdido,
     acabou: porProduto.filter((x) => x.acabouAs !== null).map((x) => x.produto),
-  }].slice(-60);
+  }].sort((a, b) => a.data - b.data).slice(-60);
   return dia.fechamento;
 }
 

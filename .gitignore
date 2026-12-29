@@ -1,2 +1,4 @@
 .nodeterm/
 dados/
+node_modules/
+.wrangler/

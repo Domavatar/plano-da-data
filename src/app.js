@@ -1,10 +1,13 @@
 import { DATAS } from './calculo.js';
+import { aplicar, novoId, virarDia } from './comandos.js';
 import { csvDeExemplo } from './exemplo.js';
-import { guardar, ler } from './guardar.js';
+import { apagar, guardar, ler } from './guardar.js';
 import { importar, lerCabecalho } from './importar.js';
+import { acessoGuardado, lerConvite, ligar, novaLoja, TEM_SERVIDOR } from './ligacao.js';
 import { erroDaPessoa, erroDaRotina, erroDoProduto, lojaDeExemplo, lojaValida, picoDoDia, picoDoPlano, picoValido, setoresDa } from './loja.js';
 import * as op from './operacao.js';
 import { montarPlano } from './plano.js';
+import { qr } from './qr.js';
 import * as simulador from './simulador.js';
 import { comSemana } from './tarefas.js';
 
@@ -15,8 +18,9 @@ const reais = (x) => new Intl.NumberFormat('pt-BR', { style: 'currency', currenc
 const PASSO_MS = { 1: 450, 3: 150 };
 const SIGLAS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
 
-// modo: inicio | loja | simulacao
-const app = { modo: 'inicio', aba: 'painel', setor: null, loja: null, dia: null, sim: null, picos: [], tocando: false, velocidade: 1 };
+// modo: inicio | ligando | loja | simulacao
+// rede: null quando a loja vive só neste aparelho; rede.setor é null no celular do gerente.
+const app = { modo: 'inicio', aba: 'painel', setor: null, loja: null, dia: null, anterior: null, sim: null, picos: [], tocando: false, velocidade: 1, ligacao: null, rede: null };
 
 function h(tag, props = {}, ...filhos) {
   const e = document.createElement(tag);
@@ -35,10 +39,11 @@ const botao = (id, texto, acao, extra = {}) => h('button', { id, type: 'button',
 const naSimulacao = () => app.modo === 'simulacao';
 function horaAtual() {
   if (naSimulacao()) return app.sim.fim ? app.loja.fecha : Math.max(simulador.INICIO, app.sim.hora - simulador.PASSO);
-  if (app.dia.data < hoje()) return app.loja.fecha;
   const d = agora();
   return d.getHours() * 60 + d.getMinutes();
 }
+
+const picosGuardados = () => (Array.isArray(ler('picos')) ? ler('picos') : []).filter(picoValido);
 
 function avisar(texto) {
   $('aviso-geral').textContent = texto;
@@ -47,24 +52,63 @@ function avisar(texto) {
   avisar.tempo = setTimeout(() => ($('aviso-geral').hidden = true), 6000);
 }
 function salvar() {
-  if (naSimulacao()) return;
-  if (!(guardar('loja', app.loja) && guardar('dia', app.dia))) avisar('O navegador não deixou guardar. Se fechar a página, o que você marcou se perde.');
+  if (naSimulacao() || app.ligacao) return;
+  if (!['loja', 'dia', 'anterior'].every((k) => guardar(k, app[k]))) avisar('O navegador não deixou guardar. Se fechar a página, o que você marcou se perde.');
 }
-function mudar(acao) {
-  acao();
+function fazer(comando, dia = app.dia) {
+  const c = { id: novoId(), dia: dia.data, ...comando };
+  const resposta = app.ligacao ? app.ligacao.fazer(c) : aplicar(app, c, { hoje: naSimulacao() ? app.dia.data : hoje(), hora: horaAtual() });
+  if (resposta.erro) avisar(resposta.erro);
+  salvar();
+  atualizar();
+  return resposta;
+}
+
+function abrirLoja() {
+  Object.assign(app, { modo: 'loja', aba: 'painel', setor: null });
+  const legivel = (d) => (Number.isInteger(d?.data) && Array.isArray(d.tarefas) ? d : null);
+  app.dia = legivel(ler('dia'));
+  app.anterior = legivel(ler('anterior'));
+  app.picos = picosGuardados();
+  virarDia(app, hoje());
   salvar();
   desenhar();
 }
 
-const novoDia = (data) => op.abrirDia(app.loja, data, picoDoDia(app.picos, data, app.loja));
-function abrirLoja() {
-  app.modo = 'loja';
-  app.aba = 'painel';
-  app.setor = null;
-  const dia = ler('dia');
-  app.dia = Number.isInteger(dia?.data) && Array.isArray(dia.tarefas) && !(dia.fechamento && dia.data < hoje()) && dia.data <= hoje() ? dia : novoDia(hoje());
-  salvar();
+const doGerente = () => !app.rede || app.rede.setor === null;
+function abrirLigada(acesso) {
+  Object.assign(app, { modo: 'ligando', aba: 'painel', setor: null, rede: null, qr: undefined });
   desenhar();
+  app.ligacao = ligar(acesso, { aoMudar: receberDaRede, aoSair: perderLigacao, aoAvisar: avisar });
+}
+function receberDaRede(estado, rede) {
+  const conhecidos = app.dia && app.rede ? new Set(app.dia.alertas.map((a) => a.id)) : null;
+  const primeira = app.modo === 'ligando';
+  Object.assign(app, estado, { rede });
+  if (primeira) app.modo = 'loja';
+  if (rede.setor !== null) Object.assign(app, { setor: rede.setor, aba: 'setor' });
+  const novo = conhecidos && app.dia.alertas.find((a) => a.estado === 'aberto' && !conhecidos.has(a.id));
+  if (novo && doGerente()) {
+    avisar(`${novo.setor}: ${novo.titulo}`);
+    navigator.vibrate?.(300);
+  }
+  if (primeira) desenhar();
+  else atualizar();
+  if (primeira && doGerente()) mandarPicos();
+}
+// O plano feito na página de datas fica no aparelho; quem está ligado manda uma vez para a loja.
+function mandarPicos() {
+  const picos = picosGuardados(), texto = JSON.stringify(picos);
+  if (!picos.length || ler('picosEnviados') === texto) return;
+  if (!fazer({ tipo: 'picos', picos }).erro) guardar('picosEnviados', texto);
+}
+function perderLigacao(motivo, ultimo) {
+  app.ligacao = null;
+  // Encerrar a ligação não pode levar embora o cadastro do gerente, nem trocar a loja deste aparelho pela de outro.
+  if (ultimo?.setor === null && (ultimo.dono || !lojaValida(ler('loja')))) for (const k of ['loja', 'dia', 'anterior']) guardar(k, ultimo[k]);
+  apagar('picosEnviados');
+  sair();
+  avisar(motivo);
 }
 
 function comecarSimulacao() {
@@ -75,6 +119,7 @@ function comecarSimulacao() {
   app.picosDaSimulacao = [picoDoPlano(plano, 'simulacao', 'Páscoa')];
   app.loja = lojaDeExemplo();
   app.modo = 'simulacao';
+  app.anterior = null;
   app.setor = 'Padaria';
   simularDia(domingo - 1, simulador.criarSimulacao);
 }
@@ -111,7 +156,8 @@ function atualizarRelogio() {
 }
 
 function sair() {
-  Object.assign(app, { modo: 'inicio', sim: null, dia: null, tocando: false });
+  app.ligacao?.encerrar();
+  Object.assign(app, { modo: 'inicio', sim: null, dia: null, anterior: null, tocando: false, ligacao: null, rede: null });
   const guardada = ler('loja');
   app.loja = lojaValida(guardada) ? guardada : null;
   desenhar();
@@ -119,13 +165,17 @@ function sair() {
 }
 
 function telaInicial() {
+  const acesso = acessoGuardado();
+  const nomeLigada = acesso && ler('ligada')?.estado?.loja?.nome;
   return [
     h('section', { class: 'abertura' },
       h('h1', {}, 'A loja cheia, sem ninguém perdido'),
       h('p', {}, 'Cada setor recebe a lista do dia. Quando algo acaba, sobra ou alguém falta, a ferramenta diz o que fazer na hora e corrige a lista de amanhã.'),
       h('div', { class: 'acoes' },
         botao('simular', 'Viver um sábado de Páscoa', comecarSimulacao),
-        app.loja
+        acesso
+          ? botao('entrar', `Abrir ${nomeLigada || 'a loja ligada'}`, () => abrirLigada(acesso), { class: 'secundario' })
+            : app.loja
           ? botao('entrar', `Abrir ${app.loja.nome}`, abrirLoja, { class: 'secundario' })
           : botao('criar', 'Usar na minha loja', () => {
             app.loja = { ...lojaDeExemplo(), nome: 'Minha loja' };
@@ -153,7 +203,7 @@ function barraDaSimulacao() {
 }
 
 function cartaoDeDecisao(a) {
-  const decidir = (sim) => () => mudar(() => op.decidir(app.loja, app.dia, a.id, sim, horaAtual()));
+  const decidir = (aceito) => () => fazer({ tipo: 'decidir', alvo: a.id, aceito });
   return h('article', { class: 'decisao' },
     h('p', { class: 'quando' }, `${op.relogio(a.hora)}, ${a.setor}`),
     h('h3', {}, a.titulo),
@@ -208,38 +258,45 @@ function itemDaLista(t, hora) {
       h('strong', {}, titulo),
       h('span', { class: 'nota' }, [t.extra && t.feita === null ? 'Pedido do gerente' : null, comecar].filter(Boolean).join('. '))),
     !travado && (t.feita === null
-      ? botao(`feito-${t.id}`, 'Feito', () => mudar(() => op.concluir(loja, dia, t.id, horaAtual())), { 'aria-label': `Feito: ${titulo}` })
-      : botao(`desfazer-${t.id}`, 'Desfazer', () => mudar(() => op.desfazer(dia, t.id)), { class: 'secundario', 'aria-label': `Desfazer: ${titulo}` })));
+      ? botao(`feito-${t.id}`, 'Feito', () => fazer({ tipo: 'concluir', alvo: t.id }), { 'aria-label': `Feito: ${titulo}` })
+      : botao(`desfazer-${t.id}`, 'Desfazer', () => fazer({ tipo: 'desfazer', alvo: t.id }), { class: 'secundario', 'aria-label': `Desfazer: ${titulo}` })));
 }
 
 function telaDoSetor(hora) {
   const { loja, dia } = app;
-  const setores = setoresDa(loja);
+  const setores = doGerente() ? setoresDa(loja) : [app.rede.setor];
   if (!setores.includes(app.setor)) app.setor = setores[0];
   const { setor } = app;
   const minhas = dia.tarefas.filter((t) => t.setor === setor && !t.cancelada);
   const [abertas, feitas, adiadas] = [minhas.filter((t) => t.feita === null && !t.adiada), minhas.filter((t) => t.feita !== null), minhas.filter((t) => t.adiada && t.feita === null)];
   const pessoas = op.equipeDoSetor(loja, dia, setor);
   const produtos = loja.produtos.filter((p) => p.setor === setor && dia.previsao[p.id] !== undefined);
-  const avisarProduto = (p, tipo) => () => mudar(() => {
-    const a = op.avisar(loja, dia, p.id, tipo, horaAtual());
-    avisar(a ? 'Avisado. A sugestão já está com o gerente.' : 'Esse aviso já foi dado.');
-  });
+  const avisarProduto = (p, aviso) => () => {
+    const { erro, alerta } = fazer({ tipo: 'avisar', alvo: p.id, aviso });
+    if (erro) return;
+    avisar(!alerta ? 'Esse aviso já foi dado.' : app.rede && !app.rede.dentro ? 'Guardado. O gerente recebe quando a internet voltar.' : 'Avisado. A sugestão já está com o gerente.');
+  };
+  const avisos = produtos.length > 0 && !dia.fechamento && h('div', {}, h('h2', {}, 'Avisar o gerente'),
+    naSimulacao() && h('p', { class: 'nota' }, 'Na simulação, a equipe avisa sozinha.'),
+    produtos.map((p) => h('div', { class: 'produto' },
+      h('strong', {}, p.nome, op.semEstoque(dia, p, hora) && h('span', { class: 'alerta' }, ' acabou')),
+      h('div', { class: 'toques' }, [['acabou', 'Acabou'], ['acabando', 'Acabando'], ['parado', 'Parado']].map(([tipo, rotulo]) =>
+        botao(`${tipo}-${p.id}`, rotulo, avisarProduto(p, tipo), { class: 'secundario', disabled: naSimulacao() || (tipo === 'acabou' && op.semEstoque(dia, p, hora)), 'aria-label': `${p.nome}: ${rotulo}` }))))));
   return h('div', { class: 'coluna celular' },
-    h('label', { class: 'campo' }, 'Celular do setor',
+    doGerente() && h('label', { class: 'campo' }, 'Celular do setor',
       h('select', { id: 'escolher-setor', onchange: (e) => { app.setor = e.target.value; desenhar(); } }, setores.map((s) => h('option', { value: s, selected: s === setor }, s)))),
     h('p', { class: 'nota' }, pessoas.length ? pessoas.map((p) => `${p.nome} ${op.relogio(p.entra)}-${op.relogio(p.sai)}${p.emprestada ? ' (cobrindo)' : ''}`).join(', ') : 'Ninguém escalado hoje.'),
+    // No meio do movimento, quem está no balcão avisa antes de conferir a lista.
+    !doGerente() && avisos,
     h('h2', {}, 'Para fazer'),
     abertas.length ? h('ul', { class: 'lista' }, abertas.map((t) => itemDaLista(t, hora))) : h('p', { class: 'vazio' }, 'Tudo feito.'),
     adiadas.length > 0 && h('p', { class: 'nota' }, `Ficou para amanhã: ${adiadas.map((t) => t.titulo).join(', ')}.`),
-    produtos.length > 0 && !dia.fechamento && h('div', {}, h('h2', {}, 'Avisar o gerente'),
-      naSimulacao() && h('p', { class: 'nota' }, 'Na simulação, a equipe avisa sozinha.'),
-      produtos.map((p) => h('div', { class: 'produto' },
-        h('strong', {}, p.nome, op.semEstoque(dia, p, hora) && h('span', { class: 'alerta' }, ' acabou')),
-        h('div', { class: 'toques' }, [['acabou', 'Acabou'], ['acabando', 'Acabando'], ['parado', 'Parado']].map(([tipo, rotulo]) =>
-          botao(`${tipo}-${p.id}`, rotulo, avisarProduto(p, tipo), { class: 'secundario', disabled: naSimulacao() || (tipo === 'acabou' && op.semEstoque(dia, p, hora)), 'aria-label': `${p.nome}: ${rotulo}` })))))),
+    doGerente() && avisos,
     feitas.length > 0 && h('details', { open: app.feitasAbertas, ontoggle: (e) => (app.feitasAbertas = e.target.open) },
-      h('summary', {}, `Já feitas (${feitas.length})`), h('ul', { class: 'lista' }, feitas.map((t) => itemDaLista(t, hora)))));
+      h('summary', {}, `Já feitas (${feitas.length})`), h('ul', { class: 'lista' }, feitas.map((t) => itemDaLista(t, hora)))),
+    !doGerente() && botao('desligar', 'Desligar este celular', () => {
+      if (confirm('Desligar este celular da loja? Para voltar, será preciso ler o QR code de novo.')) app.ligacao.sair('Este celular foi desligado da loja.');
+    }, { class: 'secundario' }));
 }
 
 function telaDaEquipe(hora) {
@@ -256,8 +313,8 @@ function telaDaEquipe(hora) {
       return h('li', { class: ausente ? 'atrasada' : '' },
         h('div', {}, h('strong', {}, p.nome), h('span', { class: 'nota' }, `${p.setor}. ${estado}`)),
         !naSimulacao() && !folga && !dia.fechamento && (ausente
-          ? botao(`veio-${p.id}`, 'Chegou', () => mudar(() => op.voltar(dia, p.id)), { class: 'secundario', 'aria-label': `${p.nome} chegou` })
-          : botao(`faltou-${p.id}`, 'Faltou', () => mudar(() => op.faltar(loja, dia, p.id, hora)), { class: 'secundario', 'aria-label': `${p.nome} faltou` })));
+          ? botao(`veio-${p.id}`, 'Chegou', () => fazer({ tipo: 'voltar', alvo: p.id }), { class: 'secundario', 'aria-label': `${p.nome} chegou` })
+          : botao(`faltou-${p.id}`, 'Faltou', () => fazer({ tipo: 'faltar', alvo: p.id }), { class: 'secundario', 'aria-label': `${p.nome} faltou` })));
     })));
 }
 
@@ -269,14 +326,15 @@ const motivo = (x) => {
 const produtoDe = (x) => app.loja.produtos.find((p) => p.id === x.produto);
 
 function telaDoFechamento() {
-  const { loja, dia } = app;
+  const { loja } = app;
+  const dia = app.anterior ?? app.dia;
   const f = dia.fechamento;
   if (!f) {
     if (naSimulacao()) return h('div', { class: 'coluna' }, h('h2', {}, 'Fechamento'), h('p', { class: 'vazio' }, 'Aparece sozinho quando a loja fechar, às 21h.'));
     const campos = new Map();
     const erro = h('p', { class: 'erro', role: 'alert', hidden: true });
     const vendidos = loja.produtos.filter((p) => op.entregue(dia, p) > 0);
-    return h('div', { class: 'coluna' }, h('h2', {}, 'Fechar o dia'),
+    return h('div', { class: 'coluna' }, h('h2', {}, dia === app.anterior ? `Falta fechar ${comSemana(dia.data)}` : 'Fechar o dia'),
       h('p', {}, 'Diga quanto sobrou de cada produto. Escreva 0 se não sobrou nada e deixe em branco o que não contou.'),
       vendidos.length ? h('div', { class: 'campos' }, vendidos.map((p) => {
         const campo = h('input', { id: `sobra-${p.id}`, type: 'text', inputmode: 'decimal', placeholder: p.unidade });
@@ -297,8 +355,12 @@ function telaDoFechamento() {
           }
           sobras[p.id] = x;
         }
-        mudar(() => op.fecharDia(loja, dia, sobras));
+        const { fechamento } = fazer({ tipo: 'fechar', sobras }, dia);
+        if (!fechamento) return;
+        if (dia.data !== app.dia.data) avisar(`Fechado. Jogado fora: ${reais(fechamento.perda)}. Venda perdida, estimada: ${reais(fechamento.perdido)}.`);
+        desenhar();
       }),
+      dia === app.anterior && botao('pular-dia', 'Deixar sem fechar', () => { fazer({ tipo: 'descartar' }); desenhar(); }, { class: 'secundario' }),
       historico());
   }
   const mudancas = f.porProduto.filter((x) => produtoDe(x) && Math.abs(x.mudanca) >= 0.02).sort((a, b) => Math.abs(b.mudanca) - Math.abs(a.mudanca));
@@ -369,13 +431,10 @@ const EDITORES = {
     campos: [['titulo', 'Tarefa', 'texto'], ['setor', 'Setor', 'texto'], ['hora', 'Hora', 'hora'], ['podeEsperar', 'Pode ficar para amanhã', 'simNao']] },
 };
 
-// Lista já em uso não pode mudar embaixo da equipe; nesse caso o cadastro vale no dia seguinte.
-function depoisDeEditar() {
-  const { dia } = app;
-  const intocado = !dia.registro.length && !dia.fechamento && dia.data === hoje();
-  if (intocado) app.dia = novoDia(hoje());
-  salvar();
-  avisar(intocado ? 'Guardado. A lista de hoje foi refeita.' : 'Guardado. Vale a partir da próxima lista.');
+function guardarCadastro(comando) {
+  const resposta = fazer(comando);
+  if (!resposta.erro) avisar(resposta.refeita ? 'Guardado. A lista de hoje foi refeita.' : 'Guardado. Vale a partir da próxima lista.');
+  return resposta;
 }
 
 function editorDeItem(tipo, item) {
@@ -394,7 +453,7 @@ function editorDeItem(tipo, item) {
       if (problema) return;
       Object.assign(item, proposta);
       resumo.textContent = item.nome ?? item.titulo;
-      depoisDeEditar();
+      guardarCadastro({ tipo: 'guardar', lista: tipo, item });
     });
     return [rotulo, campo];
   });
@@ -402,33 +461,23 @@ function editorDeItem(tipo, item) {
     h('div', { class: 'campos' }, entradas.map(([rotulo, campo]) => h('label', {}, rotulo, campo))), mensagem,
     botao(`remover-${tipo}-${item.id}`, 'Remover', () => {
       if (!confirm(`Remover ${item.nome ?? item.titulo}?`)) return;
-      if (tipo === 'produtos' && app.dia.registro.length && !app.dia.fechamento) { avisar('Feche o dia antes de remover um produto que está na lista.'); return; }
-      if (tipo === 'equipe') {
-        app.dia.ausentes = app.dia.ausentes.filter((x) => x !== item.id);
-        app.dia.trocas = app.dia.trocas.filter((x) => x.pessoa !== item.id && x.cobre !== item.id);
-      }
-      app.loja[tipo] = app.loja[tipo].filter((x) => x !== item);
-      depoisDeEditar();
-      desenhar();
+      if (!guardarCadastro({ tipo: 'remover', lista: tipo, alvo: item.id }).erro) desenhar();
     }, { class: 'secundario' }));
 }
 
 function telaDaLoja() {
   const { loja } = app;
   const nome = h('input', { id: 'nome-loja', type: 'text', value: loja.nome, maxlength: '80', onchange: (e) => {
-    if (e.target.value.trim()) loja.nome = e.target.value.trim();
-    salvar();
-    desenhar();
+    fazer({ tipo: 'nome', nome: e.target.value });
   } });
   return h('div', { class: 'coluna' }, h('h2', {}, 'Cadastro da loja'),
     h('p', {}, 'Os itens abaixo são de um mercado inventado. Troque pelos seus: comece pelos cinco produtos que mais faltam ou sobram.'),
-    h('p', { class: 'nota' }, 'Tudo fica só neste navegador. Limpar os dados do navegador apaga o cadastro.'),
+    h('p', { class: 'nota' }, app.rede ? 'O cadastro vale para todos os celulares ligados. Da equipe, use só o primeiro nome.' : 'Tudo fica só neste navegador. Limpar os dados do navegador apaga o cadastro.'),
     h('div', { class: 'campos' }, h('label', {}, 'Nome da loja', nome)),
     Object.entries(EDITORES).map(([tipo, e]) => h('div', {}, h('h3', {}, e.titulo),
       loja[tipo].map((item) => editorDeItem(tipo, item)),
       botao(`novo-${tipo}`, e.novo, () => {
-        loja[tipo].push({ ...structuredClone(e.modelo), id: crypto.randomUUID() });
-        depoisDeEditar();
+        if (guardarCadastro({ tipo: 'guardar', lista: tipo, item: { ...structuredClone(e.modelo), id: novoId() } }).erro) return;
         desenhar();
         const ultimo = [...document.querySelectorAll(`[id^="remover-${tipo}-"]`)].at(-1).closest('details');
         ultimo.open = true;
@@ -436,46 +485,156 @@ function telaDaLoja() {
       }, { class: 'secundario' }))));
 }
 
+function desenhoDoQr(texto) {
+  const NS = 'http://www.w3.org/2000/svg';
+  const pontos = qr(texto);
+  const lado = pontos.length + 8;
+  const svg = document.createElementNS(NS, 'svg');
+  for (const [k, v] of Object.entries({ viewBox: `0 0 ${lado} ${lado}`, class: 'qr', role: 'img', 'aria-label': 'QR code para ligar o celular' })) svg.setAttribute(k, v);
+  const d = pontos.flatMap((linha, y) => linha.map((v, x) => (v ? `M${x + 4} ${y + 4}h1v1h-1z` : ''))).join('');
+  const path = document.createElementNS(NS, 'path');
+  path.setAttribute('d', d);
+  svg.append(path);
+  return svg;
+}
+async function copiarConvite(link) {
+  try {
+    await navigator.clipboard.writeText(link);
+    avisar('Link copiado. Quem tiver o link entra; mande só para quem vai usar.');
+  } catch {
+    avisar('O navegador não deixou copiar. Use o QR code.');
+  }
+}
+function acessoDe(setor) {
+  const { ligacao, rede } = app;
+  const nome = setor ?? 'Outro celular de gerente';
+  const n = rede.ligados.filter((s) => s === setor).length - (setor === null ? 1 : 0);
+  const aberto = app.qr === setor;
+  const link = aberto && ligacao.convitePara(setor);
+  const id = setor ?? 'gerente';
+  const semRede = { disabled: !rede.dentro };
+  return h('li', { class: 'acesso' },
+    h('div', {}, h('strong', {}, nome), h('span', { class: 'nota' }, n > 0 ? `${n} ${n === 1 ? 'celular ligado' : 'celulares ligados'}` : 'Nenhum celular ligado agora')),
+    botao(`qr-${id}`, aberto ? 'Esconder' : 'Mostrar QR code', () => {
+      app.qr = aberto ? undefined : setor;
+      if (!aberto && !ligacao.convitePara(setor)) ligacao.pedirAcesso(setor, false);
+      desenhar();
+    }, { class: 'secundario', 'aria-label': `${aberto ? 'Esconder' : 'Mostrar'} QR code: ${nome}`, ...(aberto ? {} : semRede) }),
+    aberto && h('div', { class: 'convite' },
+      link ? desenhoDoQr(link) : h('p', {}, 'Criando o QR code...'),
+      h('p', { class: 'nota' }, setor === null ? 'Dá acesso a tudo: cadastro, equipe, preços e fechamento. Mostre só a quem gerencia a loja.' : `Aponte a câmera do celular. Ele abre direto a lista de ${setor}, e só ela.`),
+      link && h('div', { class: 'acoes' },
+        botao(`copiar-${id}`, 'Copiar o link', () => copiarConvite(link), { class: 'secundario' }),
+        botao(`trocar-${id}`, 'Cancelar este QR code', () => {
+          if (confirm(setor === null ? 'Criar um código novo? Todos os outros celulares serão desligados, e cada setor vai precisar ler um QR code novo.' : `Criar um código novo? Os celulares ligados em ${setor} serão desligados.`)) ligacao.pedirAcesso(setor, true);
+        }, { class: 'secundario', ...semRede }))));
+}
+function telaDosCelulares() {
+  const { ligacao, rede } = app;
+  if (!ligacao) {
+    return h('div', { class: 'coluna' }, h('h2', {}, 'Ligar os celulares da loja'),
+      h('p', {}, 'Cada setor abre a própria lista no celular. Quando o padeiro toca em "Acabou", o aviso aparece aqui na hora, e a sua decisão volta para ele.'),
+      TEM_SERVIDOR ? [
+        h('p', {}, 'Para isso, o cadastro, as listas e os nomes da equipe saem deste aparelho e ficam no servidor. Use só o primeiro nome das pessoas. Você pode apagar tudo de lá quando quiser, e 60 dias sem uso apagam sozinhos.'),
+        botao('ligar', 'Ligar os celulares', () => {
+          abrirLigada(novaLoja({ loja: app.loja, dia: app.dia, anterior: app.anterior, picos: app.picos }));
+          app.aba = 'celulares';
+        }),
+      ] : h('p', { class: 'vazio' }, 'Ainda não está disponível neste endereço. Por enquanto, a loja funciona num aparelho só.'));
+  }
+  return h('div', { class: 'coluna' }, h('h2', {}, 'Celulares da loja'),
+    h('p', {}, 'Mostre o QR code do setor para quem vai usar. Não precisa de senha nem de instalar nada.'),
+    h('ul', { class: 'lista' }, [...setoresDa(app.loja), null].map(acessoDe)),
+    h('p', { class: 'nota' }, 'Ligue também um segundo celular de gerente. Se este se perder, é por ele que você volta a mandar na loja.'),
+    h('h2', {}, 'Voltar a um aparelho só'),
+    h('p', {}, 'Apaga a loja do servidor, desliga todos os celulares e guarda uma cópia neste aparelho.'),
+    botao('apagar-loja', 'Apagar do servidor', () => {
+      if (confirm('Apagar a loja do servidor e desligar todos os celulares? Este aparelho fica com uma cópia.')) ligacao.apagarLoja();
+    }, { class: 'secundario', disabled: !rede.dentro }));
+}
+
+function situacaoDaRede() {
+  const { dentro, pendentes } = app.rede;
+  if (dentro) return h('p', { id: 'rede', class: 'nota' }, 'Ligado aos outros celulares');
+  const guardados = pendentes ? `${pendentes} ${pendentes === 1 ? 'toque guardado' : 'toques guardados'}, enviados quando voltar.` : 'O que você tocar fica guardado até voltar.';
+  return h('p', { id: 'rede', class: 'sem-rede', role: 'status' }, `Sem ligação com a loja. ${guardados} Não feche a página.`);
+}
+
 function topo() {
-  if (app.modo === 'inicio') return [h('p', { class: 'marca' }, 'Plano da Data')];
-  const abas = [['painel', 'Gerente'], ['setor', 'Setor'], ['equipe', 'Equipe'], ['fechamento', 'Fechamento'], ...(naSimulacao() ? [] : [['loja', 'Cadastro']])];
+  if (app.modo === 'inicio' || app.modo === 'ligando') return [h('p', { class: 'marca' }, 'Plano da Data')];
+  const abas = [['painel', 'Gerente'], ['setor', 'Setor'], ['equipe', 'Equipe'], ['fechamento', app.anterior ? 'Fechamento (1)' : 'Fechamento'], ...(naSimulacao() ? [] : [['loja', 'Cadastro'], ['celulares', 'Celulares']])];
   const pendentes = app.dia.alertas.filter((a) => a.estado === 'aberto').length;
+  document.title = pendentes ? `(${pendentes}) Plano da Data` : 'Plano da Data';
   return [
     h('div', { class: 'linha' },
       h('div', {}, h('p', { class: 'marca' }, naSimulacao() ? 'Mercado Exemplo (simulação)' : app.loja.nome),
         h('p', { class: 'nota' }, `${comSemana(app.dia.data)}${app.dia.pico ? `, movimento de ${app.dia.pico.nome}` : ''}`)),
-      botao('sair', 'Sair', () => { app.segundoDia = false; sair(); }, { class: 'secundario' })),
+      doGerente() && botao('sair', 'Sair', () => { app.segundoDia = false; sair(); }, { class: 'secundario' })),
     naSimulacao() && barraDaSimulacao(),
-    h('nav', { 'aria-label': 'Telas' }, abas.map(([id, nome]) => botao(`aba-${id}`, id === 'painel' && pendentes ? `${nome} (${pendentes})` : nome,
+    app.rede && situacaoDaRede(),
+    doGerente() && h('nav', { 'aria-label': 'Telas' }, abas.map(([id, nome]) => botao(`aba-${id}`, id === 'painel' && pendentes ? `${nome} (${pendentes})` : nome,
       () => { app.aba = id; desenhar(); }, { class: 'aba', 'aria-current': app.aba === id ? 'page' : null }))),
   ].filter(Boolean);
 }
+
+// Mudança que chega de outro celular não pode apagar o que alguém digita nem engolir um toque no meio.
+const digitando = () => app.aba === 'loja' || (app.aba === 'fechamento' && $('fechar') && !(app.anterior ?? app.dia).fechamento);
+function atualizar() {
+  if (atualizar.dedoNaTela) { atualizar.pendente = true; return; }
+  if (app.modo === 'loja' && digitando()) $('topo').replaceChildren(...topo());
+  else desenhar();
+}
+function soltou() {
+  // O clique acontece logo depois de soltar o dedo.
+  setTimeout(() => {
+    atualizar.dedoNaTela = false;
+    if (atualizar.pendente) { atualizar.pendente = false; atualizar(); }
+  });
+}
+addEventListener('pointerdown', () => (atualizar.dedoNaTela = true));
+addEventListener('pointerup', soltou);
+addEventListener('pointercancel', soltou);
 
 function desenhar() {
   const foco = document.activeElement?.id;
   $('topo').replaceChildren(...topo());
   if (app.modo === 'inicio') $('conteudo').replaceChildren(...telaInicial());
-  else {
+  else if (app.modo === 'ligando') {
+    $('conteudo').replaceChildren(h('section', {}, h('h1', {}, 'Ligando à loja'), h('p', {}, 'Se demorar, confira a internet deste celular.'),
+      botao('voltar', 'Voltar', sair, { class: 'secundario' })));
+  } else {
     const hora = horaAtual();
     const { aba } = app;
-    const antigo = !naSimulacao() && app.dia.data < hoje();
-    const telas = aba === 'painel' || aba === 'setor'
+    const telas = !doGerente() ? telaDoSetor(hora) : aba === 'painel' || aba === 'setor'
       ? h('div', { class: `duas mostra-${aba}` }, painel(hora), telaDoSetor(hora))
-      : { equipe: () => telaDaEquipe(hora), fechamento: telaDoFechamento, loja: telaDaLoja }[aba]();
+      : { equipe: () => telaDaEquipe(hora), fechamento: telaDoFechamento, loja: telaDaLoja, celulares: telaDosCelulares }[aba]();
     $('conteudo').replaceChildren(...[
-      antigo && h('div', { class: 'decisao' }, h('p', {}, `O dia ${comSemana(app.dia.data)} ficou aberto. Feche em "Fechamento" para a ferramenta aprender com ele.`),
-        botao('pular-dia', 'Ir para hoje sem fechar', () => mudar(() => { app.dia = novoDia(hoje()); }), { class: 'secundario' })),
+      app.anterior && aba === 'painel' && h('div', { class: 'decisao' }, h('p', {}, `O dia ${comSemana(app.anterior.data)} ficou aberto. Feche para a ferramenta aprender com ele.`),
+        botao('fechar-anterior', 'Fechar esse dia', () => { app.aba = 'fechamento'; desenhar(); }, { class: 'secundario' })),
       telas].filter(Boolean));
   }
   if (foco) $(foco)?.focus({ preventScroll: true });
 }
 
-app.picos = (Array.isArray(ler('picos')) ? ler('picos') : []).filter(picoValido);
+function abrirConvite() {
+  const convite = lerConvite();
+  if (!convite) return false;
+  const atual = acessoGuardado();
+  const mesmo = atual?.loja === convite.loja && atual.chave === convite.chave;
+  if (atual && !mesmo && !confirm('Este aparelho já está ligado a uma loja. Trocar pelo novo acesso? O acesso de agora se perde neste aparelho.')) return false;
+  if (!mesmo) for (const k of ['ligada', 'fila', 'picosEnviados']) apagar(k);
+  app.ligacao?.encerrar();
+  abrirLigada(convite);
+  return true;
+}
+addEventListener('hashchange', abrirConvite);
+
 sair();
+if (!abrirConvite() && acessoGuardado()) abrirLigada(acessoGuardado());
 ligarRelogio();
 // Na loja de verdade a tela precisa notar atraso e virada do dia, sem apagar o que alguém digita.
 setInterval(() => {
-  if (app.modo !== 'loja' || !['painel', 'setor', 'equipe'].includes(app.aba)) return;
-  if (app.dia.fechamento && app.dia.data < hoje()) { app.dia = novoDia(hoje()); salvar(); }
-  desenhar();
+  if (app.modo !== 'loja') return;
+  if (app.ligacao) { if (app.dia.data !== hoje()) app.ligacao.pedirLista(); } else if (virarDia(app, hoje())) salvar();
+  atualizar();
 }, 60000);

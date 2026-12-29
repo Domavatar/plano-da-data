@@ -41,7 +41,10 @@ Página que lê o CSV e gera a lista de tarefas, com avisos onde o cálculo é f
 ### Operação do dia (concluída num aparelho só)
 Aprovada em 24/12/2026, depois que o usuário apontou que a lista de tarefas ainda cabia numa planilha. Lista por setor, avisos de acabou, acabando e parado, sugestão imediata, cobertura de falta, fechamento em reais e correção da lista seguinte. A simulação de um sábado de Páscoa serve às conversas com lojistas.
 
-Etapa 2, só se um lojista quiser usar: vários celulares ao mesmo tempo, WhatsApp e lançamento por foto ou áudio. Exige servidor, login e gasto mensal, e muda a decisão de arquitetura acima.
+### Celulares ligados (construída, sem publicar)
+Aprovada em 29/12/2026. Um QR code por setor, sem login; o que o setor toca chega ao gerente na hora. Cabe no plano gratuito da Cloudflare (100 mil acessos por dia), e por isso não esperou as conversas com lojistas. Quando ligada, a loja passa a guardar cadastro e nomes da equipe no servidor, o que muda a decisão de arquitetura acima.
+
+Falta para publicar: conta na Cloudflare, no nome do usuário, e teste com celulares de verdade. WhatsApp automático e lançamento por foto ou áudio continuam fora: podem ter custo por uso.
 
 ### Fase 1: cálculo completo
 Correção do pico forte com dados novos, teste em padaria, açougue e hortifrúti, faixa de incerteza por setor, e caixas por hora.

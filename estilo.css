@@ -122,3 +122,7 @@ button:disabled { opacity: .5; cursor: default; }
 .item button { margin-top: 12px; }
 .comparacao td { font-weight: 600; }
 #aviso-geral { position: fixed; inset: auto 16px 16px; margin: 0 auto; max-width: 480px; padding: 12px 16px; border-radius: 8px; background: var(--texto); color: var(--fundo); text-align: center; }
+.sem-rede { margin: 12px 0 0; padding: 10px 14px; border-radius: 6px; background: var(--aviso); color: var(--texto); }
+.acesso { flex-wrap: wrap; }
+.convite { flex-basis: 100%; gap: 12px; }
+.qr { width: min(100%, 320px); background: #fff; fill: #000; border-radius: 8px; }

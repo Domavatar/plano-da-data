@@ -1,0 +1,11 @@
+{
+  "name": "Plano da Data",
+  "short_name": "Plano da Data",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7f4",
+  "theme_color": "#1d6b45",
+  "icons": [{ "src": "icone.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }]
+}

@@ -1,9 +1,10 @@
+import { desligarAvisos, enderecoDosAvisos, impedimento, ligarAvisos, limparAvisos } from './avisos.js';
 import { DATAS } from './calculo.js';
 import { aplicar, novoId, virarDia } from './comandos.js';
 import { csvDeExemplo } from './exemplo.js';
 import { apagar, guardar, ler } from './guardar.js';
 import { importar, lerCabecalho } from './importar.js';
-import { acessoGuardado, lerConvite, ligar, novaLoja, TEM_SERVIDOR } from './ligacao.js';
+import { acessoGuardado, conviteDe, lerConvite, ligar, novaLoja, TEM_SERVIDOR } from './ligacao.js';
 import { erroDaPessoa, erroDaRotina, erroDoProduto, lojaDeExemplo, lojaValida, picoDoDia, picoDoPlano, picoValido, setoresDa } from './loja.js';
 import * as op from './operacao.js';
 import { montarPlano } from './plano.js';
@@ -77,13 +78,14 @@ function abrirLoja() {
 
 const doGerente = () => !app.rede || app.rede.setor === null;
 function abrirLigada(acesso) {
-  Object.assign(app, { modo: 'ligando', aba: 'painel', setor: null, rede: null, qr: undefined });
+  Object.assign(app, { modo: 'ligando', aba: 'painel', setor: null, rede: null, qr: undefined, avisosLigados: undefined });
   desenhar();
-  app.ligacao = ligar(acesso, { aoMudar: receberDaRede, aoSair: perderLigacao, aoAvisar: avisar });
+  app.ligacao = ligar(acesso, { aoMudar: receberDaRede, aoSair: perderLigacao, aoAvisar: avisar, aoRecusarAvisos: recusarAvisos });
 }
 function receberDaRede(estado, rede) {
   const conhecidos = app.dia && app.rede ? new Set(app.dia.alertas.map((a) => a.id)) : null;
   const primeira = app.modo === 'ligando';
+  const entrouAgora = rede.dentro && !app.rede?.dentro;
   Object.assign(app, estado, { rede });
   if (primeira) app.modo = 'loja';
   if (rede.setor !== null) Object.assign(app, { setor: rede.setor, aba: 'setor' });
@@ -95,6 +97,39 @@ function receberDaRede(estado, rede) {
   if (primeira) desenhar();
   else atualizar();
   if (primeira && doGerente()) mandarPicos();
+  if (entrouAgora) conferirAvisos().catch(console.warn);
+  limparAvisos().catch(console.warn);
+}
+// A cada entrada, porque a loja esquece os aparelhos quando o código do gerente é trocado.
+async function conferirAvisos() {
+  const { ligacao, rede } = app;
+  const endereco = await enderecoDosAvisos(rede.chaveDosAvisos);
+  if (app.ligacao !== ligacao) return;
+  app.avisosLigados = Boolean(endereco);
+  if (endereco) ligacao.receberAvisos(endereco, true);
+  atualizar();
+}
+async function recusarAvisos(motivo) {
+  app.avisosLigados = false;
+  avisar(motivo);
+  await desligarAvisos().catch(console.warn);
+  atualizar();
+}
+async function mudarAvisos(sim) {
+  const { ligacao, rede } = app;
+  app.avisosMudando = true;
+  atualizar();
+  try {
+    const endereco = sim ? await ligarAvisos(rede.chaveDosAvisos) : await desligarAvisos();
+    if (endereco) ligacao.receberAvisos(endereco, sim);
+    app.avisosLigados = sim && Boolean(endereco);
+    avisar(app.avisosLigados ? 'Avisos ligados neste celular.' : sim ? 'Sem a permissão de notificações, o aviso só aparece com a página aberta.' : 'Avisos desligados neste celular.');
+  } catch (erro) {
+    console.warn(erro);
+    avisar(sim ? 'Não deu para ligar os avisos: o serviço de notificações não respondeu. Tente de novo em outra rede.' : 'Não deu para desligar os avisos. Tente de novo.');
+  }
+  app.avisosMudando = false;
+  atualizar();
 }
 // O plano feito na página de datas fica no aparelho; quem está ligado manda uma vez para a loja.
 function mandarPicos() {
@@ -107,6 +142,7 @@ function perderLigacao(motivo, ultimo) {
   // Encerrar a ligação não pode levar embora o cadastro do gerente, nem trocar a loja deste aparelho pela de outro.
   if (ultimo?.setor === null && (ultimo.dono || !lojaValida(ler('loja')))) for (const k of ['loja', 'dia', 'anterior']) guardar(k, ultimo[k]);
   apagar('picosEnviados');
+  desligarAvisos().catch(console.warn);
   sair();
   avisar(motivo);
 }
@@ -164,6 +200,18 @@ function sair() {
   scrollTo(0, 0);
 }
 
+// No iPhone, o app da tela inicial não enxerga o que o Safari guardou, e a câmera sempre abre o Safari.
+function colarConvite() {
+  const campo = h('input', { id: 'convite', type: 'text', autocomplete: 'off', spellcheck: 'false' });
+  return h('details', {}, h('summary', {}, 'Tenho o link de uma loja'),
+    h('div', { class: 'campos' }, h('label', {}, 'Cole aqui o link copiado', campo)),
+    botao('usar-convite', 'Entrar na loja', () => {
+      const convite = conviteDe(campo.value);
+      if (convite) usarConvite(convite);
+      else avisar('Esse link não é de uma loja. Copie de novo na aba Celulares.');
+    }, { class: 'secundario' }));
+}
+
 function telaInicial() {
   const acesso = acessoGuardado();
   const nomeLigada = acesso && ler('ligada')?.estado?.loja?.nome;
@@ -183,7 +231,8 @@ function telaInicial() {
             app.aba = 'loja';
             desenhar();
           }, { class: 'secundario' })),
-      h('p', { class: 'nota' }, 'A simulação dura poucos minutos: um mercado inventado, com produto acabando antes da hora e um funcionário que falta. Você é o gerente.')),
+      h('p', { class: 'nota' }, 'A simulação dura poucos minutos: um mercado inventado, com produto acabando antes da hora e um funcionário que falta. Você é o gerente.'),
+      TEM_SERVIDOR && !acesso && colarConvite()),
     h('section', {},
       h('h2', {}, 'Uma data forte está chegando?'),
       h('p', {}, 'Envie as vendas do ano passado e veja o que pedir ao fornecedor e até quando. Esse movimento também entra na lista de cada dia.'),
@@ -529,6 +578,19 @@ function acessoDe(setor) {
           if (confirm(setor === null ? 'Criar um código novo? Todos os outros celulares serão desligados, e cada setor vai precisar ler um QR code novo.' : `Criar um código novo? Os celulares ligados em ${setor} serão desligados.`)) ligacao.pedirAcesso(setor, true);
         }, { class: 'secundario', ...semRede }))));
 }
+function avisosNesteCelular() {
+  const motivo = impedimento();
+  const textos = {
+    instalar: 'No iPhone, o aviso só funciona pelo app da tela inicial. Em "Outro celular de gerente", copie o link. Depois toque em Compartilhar, "Adicionar à Tela de Início", abra o app e cole o link em "Tenho o link de uma loja".',
+    'sem-suporte': 'Este navegador não recebe avisos neste endereço. Deixe a página aberta para ver as decisões.',
+    bloqueado: 'As notificações estão bloqueadas para esta página. Libere nas configurações do navegador e abra a página de novo.',
+  };
+  return h('div', {}, h('h2', {}, 'Avisos neste celular'),
+    h('p', {}, motivo ? textos[motivo] : app.avisosLigados === undefined ? 'Conferindo se este celular recebe avisos...' : app.avisosLigados
+      ? 'Ligados. Quando um setor precisar de uma decisão, este celular avisa, mesmo com a tela bloqueada.'
+      : 'Receba uma notificação quando um setor precisar de uma decisão, mesmo com a tela bloqueada. Ela não mostra produto nem nome de pessoa.'),
+    !motivo && botao('ligar-avisos', app.avisosMudando ? 'Aguarde...' : app.avisosLigados ? 'Desligar os avisos' : 'Receber avisos neste celular', () => mudarAvisos(!app.avisosLigados), { class: app.avisosLigados ? 'secundario' : '', disabled: !app.rede.dentro || app.avisosMudando || app.avisosLigados === undefined }));
+}
 function telaDosCelulares() {
   const { ligacao, rede } = app;
   if (!ligacao) {
@@ -542,7 +604,7 @@ function telaDosCelulares() {
         }),
       ] : h('p', { class: 'vazio' }, 'Ainda não está disponível neste endereço. Por enquanto, a loja funciona num aparelho só.'));
   }
-  return h('div', { class: 'coluna' }, h('h2', {}, 'Celulares da loja'),
+  return h('div', { class: 'coluna' }, avisosNesteCelular(), h('h2', {}, 'Celulares da loja'),
     h('p', {}, 'Mostre o QR code do setor para quem vai usar. Não precisa de senha nem de instalar nada.'),
     h('ul', { class: 'lista' }, [...setoresDa(app.loja), null].map(acessoDe)),
     h('p', { class: 'nota' }, 'Ligue também um segundo celular de gerente. Se este se perder, é por ele que você volta a mandar na loja.'),
@@ -618,7 +680,9 @@ function desenhar() {
 
 function abrirConvite() {
   const convite = lerConvite();
-  if (!convite) return false;
+  return convite ? usarConvite(convite) : false;
+}
+function usarConvite(convite) {
   const atual = acessoGuardado();
   const mesmo = atual?.loja === convite.loja && atual.chave === convite.chave;
   if (atual && !mesmo && !confirm('Este aparelho já está ligado a uma loja. Trocar pelo novo acesso? O acesso de agora se perde neste aparelho.')) return false;
@@ -628,6 +692,18 @@ function abrirConvite() {
   return true;
 }
 addEventListener('hashchange', abrirConvite);
+document.addEventListener('visibilitychange', () => limparAvisos().catch(console.warn));
+navigator.serviceWorker?.addEventListener('message', ({ data, ports }) => {
+  const naLoja = app.modo === 'loja' && Boolean(app.ligacao) && doGerente();
+  if (data === 'mostrando?' && naLoja && app.rede.dentro) ports[0].postMessage(true);
+  if (data !== 'decisao') return;
+  if (!naLoja) {
+    if (app.modo !== 'ligando' && acessoGuardado()) abrirLigada(acessoGuardado());
+    return;
+  }
+  app.aba = 'painel';
+  desenhar();
+});
 
 sair();
 if (!abrirConvite() && acessoGuardado()) abrirLigada(acessoGuardado());

@@ -46,6 +46,9 @@ Aprovada em 29/12/2026. Um QR code por setor, sem login; o que o setor toca cheg
 
 Falta para publicar: conta na Cloudflare, no nome do usuário, e teste com celulares de verdade. WhatsApp automático e lançamento por foto ou áudio continuam fora: podem ter custo por uso.
 
+### Aviso com a tela bloqueada (construído, sem publicar)
+Aprovado em 29/12/2026. Quando um setor precisa de decisão, o celular do gerente recebe uma notificação sem conteúdo. Com decisão pendente, o mesmo produto só chama de novo depois de 15 minutos. Falta testar em iPhone e Android, o que exige o servidor publicado.
+
 ### Fase 1: cálculo completo
 Correção do pico forte com dados novos, teste em padaria, açougue e hortifrúti, faixa de incerteza por setor, e caixas por hora.
 

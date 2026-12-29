@@ -17,3 +17,10 @@ export function guardar(chave, valor) {
     return false;
   }
 }
+export function apagar(chave) {
+  try {
+    localStorage.removeItem(PREFIXO + chave);
+  } catch (erro) {
+    console.warn(erro);
+  }
+}

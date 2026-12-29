@@ -1,0 +1,14 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "plano-da-data",
+  "main": "servidor/index.js",
+  "compatibility_date": "2026-12-01",
+  // Só o que .assetsignore libera vai para a internet.
+  "assets": { "directory": "." },
+  "durable_objects": { "bindings": [{ "name": "LOJA", "class_name": "Loja" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Loja"] }],
+  "ratelimits": [
+    { "name": "LIMITE", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } },
+    { "name": "LIMITE_DE_LOJAS", "namespace_id": "1002", "simple": { "limit": 5, "period": 60 } }
+  ]
+}

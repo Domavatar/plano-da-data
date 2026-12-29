@@ -11,7 +11,18 @@ Ajuda mercados pequenos a atravessar os dias cheios. Cada setor recebe a lista d
 - **Operação do dia** (`index.html`): decisões do gerente, lista por setor, equipe, fechamento e cadastro da loja.
 - **Planejar uma data** (`datas.html`): lê as vendas e diz quanto pedir por setor, até quando e em que dias reforçar a equipe. O plano pode alimentar a operação do dia.
 
-Funciona num aparelho só: os dados ficam no navegador, e ainda não há sincronização entre celulares.
+A loja funciona num aparelho só, com os dados no navegador, ou com vários celulares ligados.
+
+## Celulares ligados
+
+O gerente abre a aba Celulares e mostra um QR code para cada setor. O celular do setor abre direto a própria lista, sem senha nem instalação; o que ele toca aparece para o gerente na hora, e a decisão volta para ele. Sem internet, os toques ficam guardados no celular e são enviados quando ela volta.
+
+- O servidor (`servidor/`) é um Cloudflare Worker com um Durable Object por loja. Ele aplica os mesmos comandos da página (`src/comandos.js`) e tem a palavra final.
+- Quem tem o QR code entra. O do setor só marca o próprio setor e não recebe preço, custo nem a equipe dos outros. O gerente pode cancelar um código, o que desliga quem o usava.
+- Ao ligar os celulares, cadastro, listas e nomes da equipe vão para o servidor. Ficam lá até o gerente apagar ou até 60 dias sem uso (2 dias, se nenhum segundo celular entrar).
+- O aviso só aparece com a página aberta: não há notificação com a tela bloqueada.
+
+O servidor ainda não está publicado. No endereço acima, a loja funciona num aparelho só.
 
 ## Arquivo de vendas
 
@@ -27,12 +38,16 @@ O cálculo fica baixo em setores que disparam na data, e padaria, açougue e hor
 
 ## Rodar
 
-Não há dependências para instalar. Precisa de Python para servir a página e de Node para os testes.
+Precisa de Node 22 ou mais novo. A página não tem dependências; o `wrangler` roda o servidor no computador e serve para publicá-lo.
 
 ```
-npm start    # http://127.0.0.1:8000
+npm install
+npm start            # http://127.0.0.1:8000
+npm run celulares    # o mesmo, aberto para os celulares do Wi-Fi
 npm test
 ```
+
+Com `npm run celulares`, abra no computador o endereço de rede que aparece no terminal, e não `127.0.0.1`, para o QR code servir aos celulares.
 
 ## Dados da avaliação
 
